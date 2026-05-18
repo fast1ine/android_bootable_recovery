@@ -23,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <fcntl.h>
+#include <linux/input.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -42,6 +43,8 @@ extern "C" {
 
 #include "rapidxml.hpp"
 #include "objects.hpp"
+#include "keynav.hpp"
+#include "../data.hpp"
 
 GUICheckbox::GUICheckbox(xml_node<>* node)
 	: GUIObject(node)
@@ -53,6 +56,7 @@ GUICheckbox::GUICheckbox(xml_node<>* node)
 	mUnchecked = NULL;
 	mLabel = NULL;
 	mRendered = false;
+	mHasKeyFocus = false;
 
 	mLastState = 0;
 
@@ -188,6 +192,31 @@ int GUICheckbox::NotifyTouch(TOUCH_STATE state, int x __unused, int y __unused)
 		DataManager::Vibrate("tw_button_vibrate");
 #endif
 
+	}
+	return 0;
+}
+
+void GUICheckbox::SetKeyNavFocus(bool focus)
+{
+	mHasKeyFocus = focus;
+	if (mLabel)
+		mLabel->isHighlighted = focus;
+	mRendered = false;
+}
+
+int GUICheckbox::NotifyKey(int key, bool down)
+{
+	if (!isConditionTrue() || !mHasKeyFocus)
+		return 1;
+	if (MapKeyToNav(key) != NAV_SELECT)
+		return 1;
+	if (!down) {
+		int lastState;
+		DataManager::GetValue(mVarName, lastState);
+		DataManager::SetValue(mVarName, lastState ? 0 : 1);
+#ifndef TW_NO_HAPTICS
+		DataManager::Vibrate("tw_button_vibrate");
+#endif
 	}
 	return 0;
 }

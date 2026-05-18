@@ -21,6 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <fcntl.h>
+#include <linux/input.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -41,6 +42,7 @@ extern "C" {
 
 #include "rapidxml.hpp"
 #include "objects.hpp"
+#include "keynav.hpp"
 
 GUIButton::GUIButton(xml_node<>* node)
 	: GUIObject(node)
@@ -53,6 +55,7 @@ GUIButton::GUIButton(xml_node<>* node)
 	hasHighlightColor = false;
 	renderHighlight = false;
 	hasFill = false;
+	mHasKeyFocus = false;
 
 	if (!node)  return;
 
@@ -149,6 +152,21 @@ int GUIButton::Render(void)
 	if (renderHighlight && hasHighlightColor) {
 		gr_color(mHighlightColor.red, mHighlightColor.green, mHighlightColor.blue, mHighlightColor.alpha);
 		gr_fill(mRenderX, mRenderY, mRenderW, mRenderH);
+	}
+	if (mHasKeyFocus) {
+		// Blue rectangle stroke INSIDE button bounds. Nav bar back/home/menu have no
+		// <highlight> resource so the renderHighlight path is invisible. Inset draw
+		// avoids being painted over by adjacent elements that own neighbouring pixels.
+		const int sw = 2;
+		int bx = mRenderX;
+		int by = mRenderY;
+		int bw = mRenderW;
+		int bh = mRenderH;
+		gr_color(0, 153, 255, 255);
+		gr_fill(bx, by, bw, sw);                       // top
+		gr_fill(bx, by + bh - sw, bw, sw);             // bottom
+		gr_fill(bx, by, sw, bh);                       // left
+		gr_fill(bx + bw - sw, by, sw, bh);             // right
 	}
 	mRendered = true;
 	return ret;
@@ -263,4 +281,31 @@ int GUIButton::NotifyTouch(TOUCH_STATE state, int x, int y)
 	if (x < mRenderX || x - mRenderX > mRenderW || y < mRenderY || y - mRenderY > mRenderH)
 		return 0;
 	return (mAction ? mAction->NotifyTouch(state, x, y) : 1);
+}
+
+void GUIButton::SetKeyNavFocus(bool focus)
+{
+	mHasKeyFocus = focus;
+	renderHighlight = focus;
+	if (mButtonLabel)
+		mButtonLabel->isHighlighted = focus;
+	if (mButtonImg)
+		mButtonImg->isHighlighted = focus;
+	mRendered = false;
+}
+
+int GUIButton::NotifyKey(int key, bool down)
+{
+	if (!isConditionTrue() || !mHasKeyFocus)
+		return 1;
+	if (MapKeyToNav(key) != NAV_SELECT)
+		return 1;
+	if (!down) {
+		if (mAction)
+			mAction->doActions();
+#ifndef TW_NO_HAPTICS
+		DataManager::Vibrate("tw_button_vibrate");
+#endif
+	}
+	return 0;
 }

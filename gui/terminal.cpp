@@ -851,6 +851,18 @@ int GUITerminal::NotifyTouch(TOUCH_STATE state, int x, int y)
 
 int GUITerminal::NotifyKey(int key, bool down)
 {
+	// ALT toggles software keyboard visibility (matches kb_hide/kb_show navbar
+	// button). Handled before HasInputFocus check so it works without first
+	// touching the terminal. Toggle on key-up to avoid repeat-fire on hold.
+	if (key == KEY_LEFTALT || key == KEY_RIGHTALT) {
+		if (!down) {
+			std::string val;
+			DataManager::GetValue("tw_hide_kb", val);
+			DataManager::SetValue("tw_hide_kb", val == "1" ? "0" : "1");
+			PageManager::ChangePage("terminalcommand");
+		}
+		return 0;
+	}
 	if (!HasInputFocus)
 		return 1;
 	if (down)

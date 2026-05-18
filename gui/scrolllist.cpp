@@ -17,6 +17,7 @@
 */
 
 #include <string.h>
+#include <linux/input.h>
 
 extern "C" {
 #include "../twcommon.h"
@@ -25,6 +26,7 @@ extern "C" {
 
 #include "rapidxml.hpp"
 #include "objects.hpp"
+#include "keynav.hpp"
 #include "../data.hpp"
 
 const float SCROLLING_SPEED_DECREMENT = 0.9; // friction
@@ -56,6 +58,8 @@ GUIScrollList::GUIScrollList(xml_node<>* node) : GUIObject(node)
 	hasHighlightColor = false;
 	allowSelection = true;
 	selectedItem = NO_ITEM;
+	mKeyNavActive = false;
+	mHasPageFocus = false;
 
 	// Load header text
 	// note: node can be NULL for the emergency console
@@ -430,6 +434,7 @@ int GUIScrollList::NotifyTouch(TOUCH_STATE state, int x, int y)
 	switch (state)
 	{
 	case TOUCH_START:
+		mKeyNavActive = false;
 		if (hasScroll && x >= mRenderX + mRenderW - mFastScrollW) {
 			fastScroll = 1; // Initial touch is in the fast scroll region
 			int fastScrollBoxTop = mFastScrollRectCurrentY + mRenderY + mHeaderH;
@@ -610,8 +615,92 @@ void GUIScrollList::SetPageFocus(int inFocus)
 	if (inFocus) {
 		NotifyVarChange("", ""); // This forces a check for the header text
 		scrollingSpeed = 0; // stop kinetic scrolling on page changes
+		mKeyNavActive = false;
+		selectedItem = NO_ITEM;
 		mUpdate = 1;
 	}
+}
+
+void GUIScrollList::SetKeyNavFocus(bool focus)
+{
+	mHasPageFocus = focus;
+	if (!focus) {
+		mKeyNavActive = false;
+		selectedItem = NO_ITEM;
+	}
+	mUpdate = 1;
+}
+
+int GUIScrollList::NotifyKey(int key, bool down)
+{
+	if (!isConditionTrue() || !allowSelection)
+		return 1;
+
+	size_t itemCount = GetItemCount();
+	if (itemCount == 0)
+		return 1;
+
+	KeyNavDirection nav = MapKeyToNav(key);
+
+	// Vertical movement = list-internal item nav. Horizontal yields to page nav.
+	if (nav == NAV_UP || nav == NAV_DOWN) {
+		if (!down)
+			return mKeyNavActive ? 0 : 1;
+
+		mKeyNavActive = true;
+		scrollingSpeed = 0;
+
+		if (nav == NAV_UP) {
+			if (selectedItem == NO_ITEM || selectedItem == 0) {
+				if (selectedItem == 0) {
+					selectedItem = NO_ITEM;
+					mKeyNavActive = false;
+					mUpdate = 1;
+					return 1; // boundary: hand back to page
+				}
+				selectedItem = (size_t)firstDisplayedItem;
+			} else {
+				selectedItem--;
+			}
+		} else {
+			if (selectedItem == NO_ITEM) {
+				selectedItem = (size_t)firstDisplayedItem;
+			} else if (selectedItem + 1 >= itemCount) {
+				selectedItem = NO_ITEM;
+				mKeyNavActive = false;
+				mUpdate = 1;
+				return 1;
+			} else {
+				selectedItem++;
+			}
+		}
+
+		SetVisibleListLocation(selectedItem);
+		mUpdate = 1;
+		return 0;
+	}
+
+	if (nav == NAV_SELECT) {
+		if (selectedItem == NO_ITEM) {
+			if (down && itemCount > 0) {
+				mKeyNavActive = true;
+				selectedItem = (size_t)firstDisplayedItem;
+				SetVisibleListLocation(selectedItem);
+				mUpdate = 1;
+			}
+			return 0;
+		}
+		if (!down)
+			return 0;
+		NotifySelect(selectedItem);
+		mUpdate = 1;
+#ifndef TW_NO_HAPTICS
+		DataManager::Vibrate("tw_button_vibrate");
+#endif
+		return 0;
+	}
+
+	return 1;
 }
 
 bool GUIScrollList::AddLines(std::vector<std::string>* origText, std::vector<std::string>* origColor, size_t* lastCount, std::vector<std::string>* rText, std::vector<std::string>* rColor)

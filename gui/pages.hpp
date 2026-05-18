@@ -102,6 +102,16 @@ protected:
 	ActionObject* mTouchStart;
 	COLOR mBackground;
 
+	// Key navigation focus tracking
+	std::vector<ActionObject*> mFocusable;
+	int mFocusIndex;
+	bool mKeyNavActive;
+
+	int MoveFocus2D(int direction); // direction: 0=up,1=down,2=left,3=right; returns new index or -1
+	int MoveFocus1D(int direction); // direction: -1 prev, +1 next; returns new index or -1
+	void EnsureInitialFocus();
+	void ClearFocus();
+
 protected:
 	bool ProcessNode(xml_node<>* page, std::vector<xml_node<>*> *templates, int depth);
 };

@@ -775,6 +775,21 @@ extern "C" int gui_init(void)
 	usleep(TW_DELAY_TOUCH_INIT_MS);
 #endif
 	ev_init();
+
+	// USB HID devices (e.g. a mouse plugged in before recovery boot) can
+	// finish enumerating shortly *after* ev_init runs, so the initial scan
+	// misses them. ev_get rescans /dev/input when its mtime advances; touch
+	// it from a detached thread once the host has had time to settle. The
+	// existing 2-second mtime-driven rescan in ev_get does the actual work.
+	pthread_t mouse_kick;
+	if (pthread_create(&mouse_kick, NULL, [](void*) -> void* {
+			usleep(2500000);  // 2.5 s
+			utimes("/dev/input", NULL);
+			return NULL;
+		}, NULL) == 0) {
+		pthread_detach(mouse_kick);
+	}
+
 	return 0;
 }
 

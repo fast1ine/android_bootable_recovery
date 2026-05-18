@@ -30,7 +30,8 @@ LOCAL_SRC_FILES := \
     patternpassword.cpp \
     textbox.cpp \
     terminal.cpp \
-    twmsg.cpp
+    twmsg.cpp \
+    keynav.cpp
 
 ifneq ($(TW_DELAY_TOUCH_INIT_MS),)
     LOCAL_CFLAGS += -DTW_DELAY_TOUCH_INIT_MS=$(TW_DELAY_TOUCH_INIT_MS)

@@ -101,6 +101,13 @@ public:
 	//  Return 0 on success (and consume key), >0 to pass key to next handler, and <0 on error
 	virtual int NotifyKey(int key __unused, bool down __unused) { return 1; }
 
+	// Key navigation
+	virtual bool IsFocusable() { return false; }
+	virtual bool IsFocusVisible() { return true; }
+	virtual void SetKeyNavFocus(bool focus __unused) {}
+	virtual bool HasKeyNavFocus() { return false; }
+	virtual int GetFocusBounds(int& x, int& y, int& w, int& h) { return GetActionPos(x, y, w, h); }
+
 	virtual int GetActionPos(int& x, int& y, int& w, int& h) { x = mActionX; y = mActionY; w = mActionW; h = mActionH; return 0; }
 
 	//  Return 0 on success, <0 on error
@@ -167,6 +174,11 @@ public:
 	virtual int NotifyCharInput(int ch __unused) { return 1; }
 
 	virtual int SetInputFocus(int focus) { HasInputFocus = focus; return 1; }
+
+	// True for the GUITerminal so Page::NotifyKey can route raw KEY_ENTER to the
+	// shell without resorting to dynamic_cast (built -fno-rtti).
+	virtual bool IsTerminal() const { return false; }
+	virtual int NotifyKeyRaw(int key __unused, bool down __unused) { return 1; }
 
 protected:
 	int HasInputFocus;
@@ -404,6 +416,12 @@ public:
 	//  Return 0 on success, >0 to ignore remainder of touch, and <0 on error
 	virtual int NotifyTouch(TOUCH_STATE state, int x, int y);
 
+	virtual int NotifyKey(int key, bool down);
+	virtual bool IsFocusable() { return isConditionTrue(); }
+	virtual bool IsFocusVisible() { return isConditionTrue(); }
+	virtual void SetKeyNavFocus(bool focus);
+	virtual bool HasKeyNavFocus() { return mHasKeyFocus; }
+
 protected:
 	GUIImage* mButtonImg;
 	ImageResource* mButtonIcon;
@@ -415,6 +433,7 @@ protected:
 	bool hasHighlightColor;
 	bool renderHighlight;
 	bool hasFill;
+	bool mHasKeyFocus;
 	COLOR mFillColor;
 	COLOR mHighlightColor;
 	Placement TextPlacement;
@@ -443,6 +462,12 @@ public:
 	//  Return 0 on success, >0 to ignore remainder of touch, and <0 on error
 	virtual int NotifyTouch(TOUCH_STATE state, int x, int y);
 
+	virtual int NotifyKey(int key, bool down);
+	virtual bool IsFocusable() { return isConditionTrue(); }
+	virtual bool IsFocusVisible() { return isConditionTrue(); }
+	virtual void SetKeyNavFocus(bool focus);
+	virtual bool HasKeyNavFocus() { return mHasKeyFocus; }
+
 protected:
 	ImageResource* mChecked;
 	ImageResource* mUnchecked;
@@ -451,6 +476,7 @@ protected:
 	int mCheckX, mCheckY, mCheckW, mCheckH;
 	int mLastState;
 	bool mRendered;
+	bool mHasKeyFocus;
 	std::string mVarName;
 };
 
@@ -482,6 +508,12 @@ public:
 
 	// SetPageFocus - Notify when a page gains or loses focus
 	virtual void SetPageFocus(int inFocus);
+
+	virtual int NotifyKey(int key, bool down);
+	virtual bool IsFocusable() { return allowSelection; }
+	virtual bool IsFocusVisible() { return isConditionTrue(); }
+	virtual void SetKeyNavFocus(bool focus);
+	virtual bool HasKeyNavFocus() { return mHasPageFocus; }
 
 protected:
 	// derived classes need to implement these
@@ -566,6 +598,8 @@ protected:
 	int lastY, last2Y; // last 2 touch locations, used for tracking kinetic scroll speed
 	int fastScroll; // indicates that the inital touch was inside the fastscroll region - makes for easier fast scrolling as the touches don't have to stay within the fast scroll region and you drag your finger
 	int mUpdate; // indicates that a change took place and we need to re-render
+	bool mKeyNavActive; // true when navigating items via hardware keys
+	bool mHasPageFocus; // true when page-level focus is on this list
 	bool AddLines(std::vector<std::string>* origText, std::vector<std::string>* origColor, size_t* lastCount, std::vector<std::string>* rText, std::vector<std::string>* rColor);
 };
 
@@ -808,6 +842,10 @@ public:
 	// SetPageFocus - Notify when a page gains or loses focus
 	virtual void SetPageFocus(int inFocus);
 
+	// Identify terminal via InputObject* without RTTI; raw-key path used by Page::NotifyKey.
+	virtual bool IsTerminal() const { return true; }
+	virtual int NotifyKeyRaw(int key, bool down) { return NotifyKey(key, down); }
+
 	// ScrollList interface
 	virtual size_t GetItemCount();
 	virtual void RenderItem(size_t itemindex, int yPos, bool selected);
@@ -898,6 +936,12 @@ public:
 	//  Return 0 on success, >0 to ignore remainder of touch, and <0 on error
 	virtual int NotifyTouch(TOUCH_STATE state, int x, int y);
 
+	virtual int NotifyKey(int key, bool down);
+	virtual bool IsFocusable() { return isConditionTrue(); }
+	virtual bool IsFocusVisible() { return isConditionTrue(); }
+	virtual void SetKeyNavFocus(bool focus);
+	virtual bool HasKeyNavFocus() { return mHasKeyFocus; }
+
 protected:
 	GUIAction* sAction;
 	GUIText* sSliderLabel;
@@ -907,6 +951,9 @@ protected:
 	int sTouchW, sTouchH;
 	int sCurTouchX;
 	int sUpdate;
+	bool mHasKeyFocus;
+	int mSelectTapCount;          // 0..TAP_CONFIRM_COUNT; UP events increment
+	long long mFirstSelectTapMs;  // monotonic ms of first tap in current window (0 = none)
 };
 
 // these are ASCII codes reported via NotifyCharInput

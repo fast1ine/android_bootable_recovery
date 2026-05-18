@@ -142,10 +142,12 @@ void blanktimer::blank(void) {
 }
 
 void blanktimer::toggleBlank(void) {
+#ifndef TW_NO_SCREEN_TIMEOUT
 	if (state == kOn) {
 		blank();
 		PageManager::ChangeOverlay("lock");
 	} else {
 		resetTimerAndUnblank();
 	}
+#endif
 }

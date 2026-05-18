@@ -23,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <fcntl.h>
+#include <linux/input.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -54,6 +55,7 @@ extern "C" {
 
 #include "rapidxml.hpp"
 #include "objects.hpp"
+#include "keynav.hpp"
 #include "blanktimer.hpp"
 
 #include "../variables.h"
@@ -287,6 +289,8 @@ int ActionObject::SetActionPos(int x, int y, int w, int h)
 Page::Page(xml_node<>* page, std::vector<xml_node<>*> *templates)
 {
 	mTouchStart = NULL;
+	mFocusIndex = -1;
+	mKeyNavActive = false;
 
 	// We can memset the whole structure, because the alpha channel is ignored
 	memset(&mBackground, 0, sizeof(COLOR));
@@ -392,6 +396,7 @@ bool Page::ProcessNode(xml_node<>* page, std::vector<xml_node<>*> *templates, in
 			mObjects.push_back(element);
 			mRenders.push_back(element);
 			mActions.push_back(element);
+			mFocusable.push_back(element);
 		}
 		else if (type == "checkbox")
 		{
@@ -399,6 +404,7 @@ bool Page::ProcessNode(xml_node<>* page, std::vector<xml_node<>*> *templates, in
 			mObjects.push_back(element);
 			mRenders.push_back(element);
 			mActions.push_back(element);
+			mFocusable.push_back(element);
 		}
 		else if (type == "fileselector")
 		{
@@ -406,6 +412,7 @@ bool Page::ProcessNode(xml_node<>* page, std::vector<xml_node<>*> *templates, in
 			mObjects.push_back(element);
 			mRenders.push_back(element);
 			mActions.push_back(element);
+			mFocusable.push_back(element);
 		}
 		else if (type == "animation")
 		{
@@ -426,6 +433,7 @@ bool Page::ProcessNode(xml_node<>* page, std::vector<xml_node<>*> *templates, in
 			mObjects.push_back(element);
 			mRenders.push_back(element);
 			mActions.push_back(element);
+			mFocusable.push_back(element);
 		}
 		else if (type == "slidervalue")
 		{
@@ -440,6 +448,7 @@ bool Page::ProcessNode(xml_node<>* page, std::vector<xml_node<>*> *templates, in
 			mObjects.push_back(element);
 			mRenders.push_back(element);
 			mActions.push_back(element);
+			mFocusable.push_back(element);
 		}
 		else if (type == "keyboard")
 		{
@@ -462,6 +471,7 @@ bool Page::ProcessNode(xml_node<>* page, std::vector<xml_node<>*> *templates, in
 			mObjects.push_back(element);
 			mRenders.push_back(element);
 			mActions.push_back(element);
+			mFocusable.push_back(element);
 		}
 		else if (type == "patternpassword")
 		{
@@ -565,6 +575,10 @@ int Page::NotifyTouch(TOUCH_STATE state, int x, int y)
 	if (mActions.size() == 0)
 		return ret;
 
+	// Touch input clears any active key-nav focus so visual highlight matches input mode
+	if (state == TOUCH_START && mKeyNavActive)
+		ClearFocus();
+
 	// We record mTouchStart so we can pass all the touch stream to the same handler
 	if (state == TOUCH_START)
 	{
@@ -596,21 +610,205 @@ int Page::NotifyTouch(TOUCH_STATE state, int x, int y)
 
 int Page::NotifyKey(int key, bool down)
 {
-	std::vector<ActionObject*>::reverse_iterator iter;
-
-	int ret = 1;
-	// We work backwards, from top-most element to bottom-most element
-	for (iter = mActions.rbegin(); iter != mActions.rend(); iter++)
-	{
-		ret = (*iter)->NotifyKey(key, down);
-		if (ret == 0)
-			return 0;
-		if (ret < 0) {
-			LOGERR("An action handler has returned an error\n");
-			ret = 1;
+	// Raw keyboard ENTER on the TWRP Terminal page must go to the shell (newline/exec),
+	// not the focus-select path. KEY_REPLY / KEY_POWER / KEY_OK / KEY_SELECT keep their
+	// NAV_SELECT behavior - only the literal KEY_ENTER is diverted, and only when a
+	// GUITerminal on this page actually holds input focus.
+	if (key == KEY_ENTER) {
+		for (std::vector<InputObject*>::iterator it = mInputs.begin(); it != mInputs.end(); ++it) {
+			InputObject* io = *it;
+			if (io && io->IsTerminal() && io->NotifyKeyRaw(key, down) == 0)
+				return 0;
 		}
 	}
-	return ret;
+
+	// ALT key on terminal page toggles software keyboard (matches kb_hide/kb_show
+	// navbar button). Same routing pattern as KEY_ENTER above: deliver raw to the
+	// GUITerminal mInput so it can run the toggle without focus prerequisite.
+	// Pages without a terminal mInput fall through unchanged (ALT remains no-op).
+	if (key == KEY_LEFTALT || key == KEY_RIGHTALT) {
+		for (std::vector<InputObject*>::iterator it = mInputs.begin(); it != mInputs.end(); ++it) {
+			InputObject* io = *it;
+			if (io && io->IsTerminal() && io->NotifyKeyRaw(key, down) == 0)
+				return 0;
+		}
+	}
+
+	KeyNavDirection nav = MapKeyToNav(key);
+
+	// Focused widget gets first crack at SELECT (so slider longpress + list select work).
+	// For directional keys we let the focused widget handle internal nav (e.g. list items)
+	// before we move page-level focus.
+	if (nav != NAV_NONE && mKeyNavActive &&
+		mFocusIndex >= 0 && mFocusIndex < (int)mFocusable.size())
+	{
+		int r = mFocusable[mFocusIndex]->NotifyKey(key, down);
+		if (r == 0)
+			return 0; // consumed
+		// r > 0: pass through to page-level handling
+	}
+
+	if (nav == NAV_SELECT) {
+		// No active focus: grab focus on key-down AND forward the DOWN to the
+		// just-focused widget. Hardware that doesn't auto-repeat (e.g. aistb2 IR)
+		// would otherwise lose the press-start moment, breaking slider longpress.
+		if (!mKeyNavActive && down && !mFocusable.empty()) {
+			EnsureInitialFocus();
+			if (mFocusIndex >= 0 && mFocusIndex < (int)mFocusable.size())
+				mFocusable[mFocusIndex]->NotifyKey(key, down);
+			return 0;
+		}
+		// Consume the matching key-up so KEY_POWER never reaches togglebacklight.
+		if (!down && !mFocusable.empty())
+			return 0;
+		// Already-active select with no widget consumption: fall through to legacy actions.
+	}
+	else if (nav == NAV_BACK) {
+		// Theme XML binds back to KEY_BACK only (<touch key="back"/>). Remap other
+		// keys mapped to NAV_BACK (KEY_ESC, KEY_CLEAR) so they reach the same
+		// legacy mActions back handler in the fallthrough loop below.
+		if (key != KEY_BACK)
+			key = KEY_BACK;
+	}
+	else if (nav == NAV_UP || nav == NAV_DOWN || nav == NAV_LEFT || nav == NAV_RIGHT) {
+		if (!down)
+			return mKeyNavActive ? 0 : 1;
+		if (mFocusable.empty())
+			goto fallthrough;
+
+		if (!mKeyNavActive || mFocusIndex < 0) {
+			EnsureInitialFocus();
+			return 0;
+		}
+
+		int dir2d = (nav == NAV_UP) ? 0 : (nav == NAV_DOWN) ? 1 : (nav == NAV_LEFT) ? 2 : 3;
+		int next = MoveFocus2D(dir2d);
+		if (next < 0) {
+			int dir1d = (nav == NAV_UP || nav == NAV_LEFT) ? -1 : 1;
+			next = MoveFocus1D(dir1d);
+		}
+		if (next >= 0 && next != mFocusIndex) {
+			mFocusable[mFocusIndex]->SetKeyNavFocus(false);
+			mFocusIndex = next;
+			mFocusable[mFocusIndex]->SetKeyNavFocus(true);
+		}
+		return 0;
+	}
+
+fallthrough:
+	{
+		std::vector<ActionObject*>::reverse_iterator iter;
+		int ret = 1;
+		// We work backwards, from top-most element to bottom-most element
+		for (iter = mActions.rbegin(); iter != mActions.rend(); iter++)
+		{
+			ret = (*iter)->NotifyKey(key, down);
+			if (ret == 0)
+				return 0;
+			if (ret < 0) {
+				LOGERR("An action handler has returned an error\n");
+				ret = 1;
+			}
+		}
+		return ret;
+	}
+}
+
+void Page::ClearFocus()
+{
+	if (mFocusIndex >= 0 && mFocusIndex < (int)mFocusable.size())
+		mFocusable[mFocusIndex]->SetKeyNavFocus(false);
+	mFocusIndex = -1;
+	mKeyNavActive = false;
+}
+
+void Page::EnsureInitialFocus()
+{
+	mKeyNavActive = true;
+	for (size_t i = 0; i < mFocusable.size(); ++i) {
+		if (mFocusable[i]->IsFocusable() && mFocusable[i]->IsFocusVisible()) {
+			mFocusIndex = (int)i;
+			mFocusable[i]->SetKeyNavFocus(true);
+			return;
+		}
+	}
+	mFocusIndex = -1;
+	mKeyNavActive = false;
+}
+
+int Page::MoveFocus1D(int direction)
+{
+	if (mFocusable.empty() || mFocusIndex < 0)
+		return -1;
+	int n = (int)mFocusable.size();
+	int idx = mFocusIndex;
+	for (int step = 0; step < n; ++step) {
+		idx += direction;
+		if (idx >= n) idx = 0;
+		else if (idx < 0) idx = n - 1;
+		if (idx == mFocusIndex)
+			break;
+		ActionObject* o = mFocusable[idx];
+		if (o->IsFocusable() && o->IsFocusVisible())
+			return idx;
+	}
+	return -1;
+}
+
+int Page::MoveFocus2D(int direction)
+{
+	if (mFocusIndex < 0 || mFocusIndex >= (int)mFocusable.size())
+		return -1;
+
+	int cx, cy, cw, ch;
+	mFocusable[mFocusIndex]->GetFocusBounds(cx, cy, cw, ch);
+	if (cw <= 0 || ch <= 0)
+		return -1;
+	int cur_cx = cx + cw / 2;
+	int cur_cy = cy + ch / 2;
+
+	long long bestScore = -1;
+	int bestIdx = -1;
+
+	for (size_t i = 0; i < mFocusable.size(); ++i) {
+		if ((int)i == mFocusIndex) continue;
+		ActionObject* o = mFocusable[i];
+		if (!o->IsFocusable() || !o->IsFocusVisible()) continue;
+		int x, y, w, h;
+		o->GetFocusBounds(x, y, w, h);
+		if (w <= 0 || h <= 0) continue;
+		int ccx = x + w / 2;
+		int ccy = y + h / 2;
+		int dx = ccx - cur_cx;
+		int dy = ccy - cur_cy;
+		int primary, secondary;
+		switch (direction) {
+			case 0: // up
+				if (dy >= 0) continue;
+				primary = -dy; secondary = dx < 0 ? -dx : dx;
+				break;
+			case 1: // down
+				if (dy <= 0) continue;
+				primary = dy; secondary = dx < 0 ? -dx : dx;
+				break;
+			case 2: // left
+				if (dx >= 0) continue;
+				primary = -dx; secondary = dy < 0 ? -dy : dy;
+				break;
+			case 3: // right
+				if (dx <= 0) continue;
+				primary = dx; secondary = dy < 0 ? -dy : dy;
+				break;
+			default:
+				continue;
+		}
+		long long score = (long long)primary * 1000LL + (long long)secondary;
+		if (bestScore < 0 || score < bestScore) {
+			bestScore = score;
+			bestIdx = (int)i;
+		}
+	}
+	return bestIdx;
 }
 
 int Page::NotifyCharInput(int ch)
@@ -647,6 +845,9 @@ int Page::SetKeyBoardFocus(int inFocus)
 
 void Page::SetPageFocus(int inFocus)
 {
+	if (!inFocus)
+		ClearFocus();
+
 	// Render remaining objects
 	std::vector<RenderObject*>::iterator iter;
 	for (iter = mRenders.begin(); iter != mRenders.end(); iter++)

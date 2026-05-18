@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <fcntl.h>
+#include <linux/input.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -44,6 +45,7 @@ extern "C" {
 
 #include "rapidxml.hpp"
 #include "objects.hpp"
+#include "keynav.hpp"
 
 GUISlider::GUISlider(xml_node<>* node) : GUIObject(node)
 {
@@ -119,7 +121,16 @@ GUISlider::GUISlider(xml_node<>* node) : GUIObject(node)
 
 	sCurTouchX = mRenderX;
 	sUpdate = 1;
+	mHasKeyFocus = false;
+	mSelectTapCount = 0;
+	mFirstSelectTapMs = 0;
 }
+
+// Keyboard/remote slider confirm uses 3 short NAV_SELECT taps within a window.
+// POWER drivers that emit rapid DOWN/UP bursts are still counted per UP event,
+// so a held POWER will accumulate taps and confirm once 3 are seen.
+static const int      TAP_CONFIRM_COUNT     = 3;
+static const long long TAP_CONFIRM_WINDOW_MS = 3000;
 
 GUISlider::~GUISlider()
 {
@@ -151,6 +162,15 @@ int GUISlider::Render(void)
 		if (ret < 0)		return ret;
 	}
 
+	if (mHasKeyFocus) {
+		const int sw = 2;
+		gr_color(0, 153, 255, 255);
+		gr_fill(mRenderX, mRenderY, mRenderW, sw);
+		gr_fill(mRenderX, mRenderY + mRenderH - sw, mRenderW, sw);
+		gr_fill(mRenderX, mRenderY, sw, mRenderH);
+		gr_fill(mRenderX + mRenderW - sw, mRenderY, sw, mRenderH);
+	}
+
 	sUpdate = 0;
 	return 0;
 }
@@ -159,6 +179,20 @@ int GUISlider::Update(void)
 {
 	if (!isConditionTrue())
 		return 0;
+
+	// Expire stale tap window: if user paused too long between taps, reset
+	// progress + visual so the next tap restarts the count.
+	if (mSelectTapCount > 0 && mFirstSelectTapMs > 0) {
+		struct timespec ts;
+		clock_gettime(CLOCK_MONOTONIC, &ts);
+		long long now_ms = (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+		if (now_ms - mFirstSelectTapMs > TAP_CONFIRM_WINDOW_MS) {
+			mSelectTapCount = 0;
+			mFirstSelectTapMs = 0;
+			sCurTouchX = mRenderX;
+			sUpdate = 1;
+		}
+	}
 
 	if (sUpdate)
 		return 2;
@@ -222,6 +256,70 @@ int GUISlider::NotifyTouch(TOUCH_STATE state, int x, int y)
 	case TOUCH_REPEAT:
 	case TOUCH_HOLD:
 		break;
+	}
+	return 0;
+}
+
+void GUISlider::SetKeyNavFocus(bool focus)
+{
+	mHasKeyFocus = focus;
+	mSelectTapCount = 0;
+	mFirstSelectTapMs = 0;
+	if (!focus)
+		sCurTouchX = mRenderX;
+	sUpdate = 1;
+}
+
+int GUISlider::NotifyKey(int key, bool down)
+{
+	if (!isConditionTrue() || !mHasKeyFocus)
+		return 1;
+	KeyNavDirection nav = MapKeyToNav(key);
+
+	// Any other nav key while a tap sequence is in progress resets it.
+	if (nav != NAV_SELECT) {
+		if (nav != NAV_NONE && mSelectTapCount > 0) {
+			mSelectTapCount = 0;
+			mFirstSelectTapMs = 0;
+			sCurTouchX = mRenderX;
+			sUpdate = 1;
+		}
+		return 1;
+	}
+
+	// Count taps on UP edge only. POWER's rapid DOWN/UP bursts each emit an UP,
+	// so a held POWER will still accumulate taps and confirm at 3.
+	if (down)
+		return 0;
+
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	long long now_ms = (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+
+	if (mSelectTapCount == 0 ||
+	    (mFirstSelectTapMs > 0 && now_ms - mFirstSelectTapMs > TAP_CONFIRM_WINDOW_MS)) {
+		mSelectTapCount = 1;
+		mFirstSelectTapMs = now_ms;
+	} else {
+		mSelectTapCount++;
+	}
+
+	int progress = (mRenderW * mSelectTapCount) / TAP_CONFIRM_COUNT;
+	int newX = mRenderX + progress;
+	if (newX > mRenderX + mRenderW - sTouchW)
+		newX = mRenderX + mRenderW - sTouchW;
+	sCurTouchX = newX;
+	sUpdate = 1;
+
+	if (mSelectTapCount >= TAP_CONFIRM_COUNT) {
+		if (sAction)
+			sAction->doActions();
+#ifndef TW_NO_HAPTICS
+		DataManager::Vibrate("tw_button_vibrate");
+#endif
+		mSelectTapCount = 0;
+		mFirstSelectTapMs = 0;
+		sCurTouchX = mRenderX;
 	}
 	return 0;
 }
