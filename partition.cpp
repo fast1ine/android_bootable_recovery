@@ -1226,6 +1226,9 @@ void TWPartition::Find_Real_Block_Device(string& Block, bool Display_Error) {
 	char device[PATH_MAX], realDevice[PATH_MAX];
 
 	Original_Path = Block;
+	// Keep aistb2 hotplug-stable USB links unresolved so replugged sdX nodes work.
+	if (Block.compare(0, strlen("/dev/block/aistb2-usb"), "/dev/block/aistb2-usb") == 0)
+		return;
 
 	strcpy(device, Block.c_str());
 	memset(realDevice, 0, sizeof(realDevice));

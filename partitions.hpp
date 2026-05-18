@@ -379,6 +379,7 @@ public:
 	struct pollfd uevent_pfd;                                                 // Used for uevent code
 	void Remove_Uevent_Devices(const string& sysfs_path);                     // Removes subpartitions from the Partitions vector for a matched uevent device
 	void Handle_Uevent(const Uevent_Block_Data& uevent_data);                 // Handle uevent data
+	bool Handle_Uevent_Aistb2_Fallback(const Uevent_Block_Data& uevent_data); // aistb2-usb symlink-fstab fallback; returns true if the uevent was handled
 	void setup_uevent();                                                      // Opens the uevent netlink socket
 	Uevent_Block_Data get_event_block_values(char *buf, int len);             // Scans the buffer from uevent data and loads the appropriate data into a Uevent_Block_Data struct for processing
 	void read_uevent();                                                       // Reads uevent data into a buffer

@@ -1608,6 +1608,9 @@ void TWPartitionManager::Update_System_Details(void) {
 	std::vector<TWPartition*>::iterator iter;
 	int data_size = 0;
 
+	if (TWFunc::Path_Exists("/sbin/aistb2-usb-symlinks.sh"))
+		TWFunc::Exec_Cmd("/sbin/sh /sbin/aistb2-usb-symlinks.sh --once", false);
+
 	gui_msg("update_part_details=Updating partition details...");
 	for (iter = Partitions.begin(); iter != Partitions.end(); iter++) {
 		(*iter)->Update_Size(true);
@@ -2862,7 +2865,7 @@ void TWPartitionManager::Translate_Partition_Display_Names() {
 	}
 	Translate_Partition("/external_sd", "microsd", "Micro SDCard", "microsd", "Micro SDCard", "data_backup", "Data (excl. storage)");
 	Translate_Partition("/external_sdcard", "microsd", "Micro SDCard", "microsd", "Micro SDCard", "data_backup", "Data (excl. storage)");
-	Translate_Partition("/usb-otg", "usbotg", "USB OTG", "usbotg", "USB OTG");
+	Translate_Partition("/usb-otg", "usbotg", "USB 1", "usbotg", "USB 1");
 	Translate_Partition("/sd-ext", "sdext", "SD-EXT");
 
 	// Android secure is a special case
@@ -3076,6 +3079,68 @@ void TWPartitionManager::Remove_Uevent_Devices(const string& Mount_Point) {
 	}
 }
 
+// Cap on unmount retries for a single aistb2-usb removal. UnMount() issues one
+// umount per call, so a stacked mount pile needs a loop; this bounds it so an
+// unkillable (EBUSY) mount cannot spin the loop forever.
+static const int kMaxUnmountLayers = 8;
+
+// aistb2-usb fallback. The recovery.fstab USB rows use /dev/block/aistb2-usb*
+// symlink paths and carry no sysfs path, so TWPartition::Sysfs_Entry is empty
+// and the standard matcher in Handle_Uevent never selects them. The
+// aistb2-usb-symlinks.sh daemon keeps those symlinks pointed at the live sdX
+// node, classified by USB controller path. Here we map the uevent controller
+// path to the stable prefix and refresh Is_Present directly, without rewriting
+// Primary_Block_Device to the volatile sda/sdb name.
+// Returns true if the uevent belonged to an aistb2-usb partition and was fully
+// handled (caller must stop); false if it was not ours (caller continues).
+bool TWPartitionManager::Handle_Uevent_Aistb2_Fallback(const Uevent_Block_Data& uevent_data) {
+	std::string aistb2_prefix;
+	if (uevent_data.sysfs_path.find("f7a20000.xhci") != std::string::npos) {
+		aistb2_prefix = "/dev/block/aistb2-usb1";
+	} else if (uevent_data.sysfs_path.find("f7ed0000.usb") != std::string::npos ||
+	           uevent_data.sysfs_path.find("ci_hdrc.0")    != std::string::npos) {
+		aistb2_prefix = "/dev/block/aistb2-usb2";
+	}
+	if (aistb2_prefix.empty())
+		return false;
+
+	std::vector<TWPartition*>::iterator iter;
+	for (iter = Partitions.begin(); iter != Partitions.end(); iter++) {
+		const std::string& bdev = (*iter)->Primary_Block_Device;
+		if (bdev.compare(0, aistb2_prefix.size(), aistb2_prefix) != 0)
+			continue;
+		if (uevent_data.action == "add") {
+			(*iter)->Is_Present = true;
+			LOGINFO("aistb2-usb fallback matched '%s' for '%s'\n",
+			        uevent_data.block_device.c_str(), bdev.c_str());
+			if (!Decrypt_Adopted())
+				(*iter)->Find_Actual_Block_Device();
+			return true;
+		} else if (uevent_data.action == "remove") {
+			// A prior GUI mount may have left a stacked mount on this point.
+			// Mount() returns immediately while Is_Mounted() is true, so unless
+			// we unmount here the next plug-in will not re-mount the new sdX.
+			int unmount_layers = 0;
+			while ((*iter)->Is_Mounted() && unmount_layers < kMaxUnmountLayers) {
+				(*iter)->UnMount(false);
+				unmount_layers++;
+			}
+			if (unmount_layers > 0) {
+				LOGINFO("aistb2-usb fallback unmounted '%s' (%d layer%s)\n",
+				        (*iter)->Mount_Point.c_str(), unmount_layers,
+				        unmount_layers == 1 ? "" : "s");
+			}
+			(*iter)->Is_Present = false;
+			(*iter)->Actual_Block_Device = "";
+			Remove_Uevent_Devices((*iter)->Mount_Point);
+			LOGINFO("aistb2-usb fallback removed partition '%s'\n",
+			        bdev.c_str());
+			return true;
+		}
+	}
+	return false;
+}
+
 void TWPartitionManager::Handle_Uevent(const Uevent_Block_Data& uevent_data) {
 	std::vector<TWPartition*>::iterator iter;
 
@@ -3110,6 +3175,8 @@ void TWPartitionManager::Handle_Uevent(const Uevent_Block_Data& uevent_data) {
 			}
 		}
 	}
+	if (Handle_Uevent_Aistb2_Fallback(uevent_data))
+		return;
 	LOGINFO("Found no matching fstab entry for uevent device '%s' - %s\n", uevent_data.sysfs_path.c_str(), uevent_data.action.c_str());
 }
 
