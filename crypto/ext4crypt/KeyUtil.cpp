@@ -121,7 +121,13 @@ static bool e4cryptKeyring(key_serial_t* device_keyring) {
     *device_keyring = keyctl_search(KEY_SPEC_SESSION_KEYRING, "keyring", "e4crypt", 0);
     if (*device_keyring == -1) {
         PLOG(ERROR) << "Unable to find device keyring" << std::endl;
-        return false;
+        // Recovery fallback: create the e4crypt keyring in the session keyring.
+        // Required on devices where init/vold did not pre-create it before TWRP runs.
+        key_serial_t new_keyring = add_key("keyring", "e4crypt", 0, 0, KEY_SPEC_SESSION_KEYRING);
+        if (new_keyring == -1) {
+            return false;
+        }
+        *device_keyring = new_keyring;
     }
     return true;
 }
