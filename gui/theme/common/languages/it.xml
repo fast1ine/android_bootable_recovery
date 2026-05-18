@@ -23,7 +23,7 @@
 		<string name="sdcard">Scheda SD</string>
 		<string name="internal">Archivio interno</string>
 		<string name="microsd">Scheda Micro SD</string>
-		<string name="usbotg">USB OTG</string>
+		<string name="usbotg">USB 1</string>
 		<string name="android_secure">Android Secure</string>
 		<string name="dalvik">Dalvik / ART Cache</string>
 		<!-- This is a rarely used partition on a Micro SD card for a very old app2sd system -->

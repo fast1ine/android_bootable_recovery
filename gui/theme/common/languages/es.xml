@@ -20,7 +20,7 @@
 		<string name="sdcard">Tarjeta SD</string>
 		<string name="internal">Memoria Interna</string>
 		<string name="microsd">Tarjeta Micro SD</string>
-		<string name="usbotg">USB OTG</string>
+		<string name="usbotg">USB 1</string>
 		<string name="android_secure">Android Secure</string>
 		<string name="dalvik">Dalvik / ART Caché</string>
 		<string name="sdext">SD-EXT</string>

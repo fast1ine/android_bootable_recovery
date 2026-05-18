@@ -18,7 +18,7 @@
         <string name="sdcard">Κάρτα SD</string>
         <string name="internal">Εσωτερικός χώρος αποθήκευσης</string>
         <string name="microsd">Κάρτα Micro SD</string>
-        <string name="usbotg">USB OTG</string>
+        <string name="usbotg">USB 1</string>
         <string name="android_secure">Android secure</string>
         <string name="dalvik">Dalvik / ART Cache</string>
         <string name="sdext">SD-EXT</string>

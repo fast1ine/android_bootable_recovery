@@ -23,7 +23,7 @@
 		<string name="sdcard">Kartu SD</string>
 		<string name="internal">Penyimpanan Internal</string>
 		<string name="microsd">Micro SD</string>
-		<string name="usbotg">USB OTG</string>
+		<string name="usbotg">USB 1</string>
 		<string name="android_secure">Keamanan Android</string>
 		<string name="dalvik">Dalvik / ART Cache</string>
 		<!-- Ini adalah partisi yang jarang digunakan pada Micro SD untuk sistem app2sd yang sangat lama -->

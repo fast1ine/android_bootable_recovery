@@ -20,7 +20,7 @@
 		<string name="sdcard">Kartica SD</string>
 		<string name="internal">Notranja pomnilniška naprava</string>
 		<string name="microsd">Kartica mikro SD</string>
-		<string name="usbotg">USB OTG</string>
+		<string name="usbotg">USB 1</string>
 		<string name="android_secure">Varni Android</string>
 		<string name="dalvik">Predpomnilnik Dalvik/ART</string>
 		<string name="sdext">SD-EXT</string>
